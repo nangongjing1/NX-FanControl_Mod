@@ -1,231 +1,142 @@
 #include "main_menu.hpp"
-#include "select_menu.hpp"
+#include "curve_menu.hpp"
+#include "settings.hpp"
 
-MainMenu::MainMenu()
-{
-    ReadConfigFile(&this->_fanCurveTable);
+MainMenu::MainMenu() {
+    this->_dockedOverride = IsDockedOverride(ConfigSection);
 
-    // 传感器初始化
-    InitializeSensors();
+    g_curve.loadOrDefault();
+    if (this->_dockedOverride) {
+        g_dockedCurve.loadOrDefault();
+        this->_isDocked = IsDocked();
+    }
 
-    // 初始化温度和风扇速度标签
+    this->_enabled = IsRunning() != 0;
+
+    this->_enabledBtn = new tsl::elm::ToggleListItem("应用风扇曲线", this->_enabled);
+    this->_settingBtn = new tsl::elm::ListItem("设置", ">");
+    this->_modeLabel = new tsl::elm::ListItem("模式: --");
     this->_socTempLabel = new tsl::elm::ListItem("核心温度: --℃");
     this->_fanSpeedLabel = new tsl::elm::ListItem("风扇转速: --%");
-
-    this->_p0Label = new tsl::elm::ListItem("P0: " + std::to_string(this->_fanCurveTable->temperature_c) + "℃ | " + std::to_string((int)(this->_fanCurveTable->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p1Label = new tsl::elm::ListItem("P1: " + std::to_string((this->_fanCurveTable + 1)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 1)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p2Label = new tsl::elm::ListItem("P2: " + std::to_string((this->_fanCurveTable + 2)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 2)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p3Label = new tsl::elm::ListItem("P3: " + std::to_string((this->_fanCurveTable + 3)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 3)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p4Label = new tsl::elm::ListItem("P4: " + std::to_string((this->_fanCurveTable + 4)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 4)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p5Label = new tsl::elm::ListItem("P5: " + std::to_string((this->_fanCurveTable + 5)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 5)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p6Label = new tsl::elm::ListItem("P6: " + std::to_string((this->_fanCurveTable + 6)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 6)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p7Label = new tsl::elm::ListItem("P7: " + std::to_string((this->_fanCurveTable + 7)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 7)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p8Label = new tsl::elm::ListItem("P8: " + std::to_string((this->_fanCurveTable + 8)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 8)->fanLevel_f * 100 + 0.5f)) + "%");
-    this->_p9Label = new tsl::elm::ListItem("P9: " + std::to_string((this->_fanCurveTable + 9)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 9)->fanLevel_f * 100 + 0.5f)) + "%");
-
-    if (IsRunning() != 0)
-    {
-        this->_enabledBtn = new tsl::elm::ToggleListItem("应用风扇曲线", true);
-    }
-    else
-    {
-        this->_enabledBtn = new tsl::elm::ToggleListItem("应用风扇曲线", false);
+    this->_curveBtn = new tsl::elm::ListItem(HandheldCurveButtonLabel(), ">");
+    if (this->_dockedOverride) {
+        this->_dockedCurveBtn = new tsl::elm::ListItem(DockedCurveButtonLabel, ">");
     }
 }
 
-MainMenu::~MainMenu()
-{
-    CloseSensors();
+MainMenu::~MainMenu() {}
+
+CurveStore* MainMenu::activeGraphCurve() {
+    if (this->_dockedOverride && this->_isDocked) {
+        return &g_dockedCurve;
+    }
+    return &g_curve;
 }
 
-tsl::elm::Element* MainMenu::createUI()
-{
-    this->_tableIsChanged = false;
-
+tsl::elm::Element* MainMenu::createUI() {
     auto frame = new tsl::elm::OverlayFrame("风扇调节", std::string("南宫镜 ") + APP_VERSION);
 
     auto list = new tsl::elm::List();
 
-    this->_enabledBtn->setStateChangedListener([this](bool state)
-    {
-	    if (state)
-        {
+    this->_enabledBtn->setStateChangedListener([this](bool state) {
+        this->_enabled = state;
+        SetEnabled(ConfigSection, state);
+
+        if (state) {
             CreateB2F();
-            const NcmProgramLocation programLocation{
-                .program_id = SysFanControlID,
-                .storageID = NcmStorageId_None,
-            };
-            u64 pid = 0;
-            pmshellLaunchProgram(0, &programLocation, &pid);
-            return true;
-		}
-        else
-        {
+            if (IsRunning() == 0) {
+                const NcmProgramLocation programLocation{
+                    .program_id = SysFanControlID,
+                    .storageID = NcmStorageId_None,
+                };
+                u64 pid = 0;
+                pmshellLaunchProgram(0, &programLocation, &pid);
+            }
+        } else {
             RemoveB2F();
-            pmshellTerminateProgram(SysFanControlID);
-            return true;
+            if (IsRunning() != 0) {
+                pmshellTerminateProgram(SysFanControlID);
+            }
         }
-	    return false;
+
+        return true;
     });
     list->addItem(this->_enabledBtn);
 
-    // 显示实时监控数据
-    list->addItem(new tsl::elm::CategoryHeader("当前状态", true));
+    list->addItem(new tsl::elm::CategoryHeader("设置", true));
+    this->_settingBtn->setClickListener([](uint64_t keys) {
+        if (keys & HidNpadButton_A) {
+            g_navJump.clear();
+            tsl::swapTo<Settings>();
+            return true;
+        }
+        return false;
+    });
+    list->addItem(this->_settingBtn);
+
+    list->addItem(new tsl::elm::CategoryHeader("实时监控", true));
+    list->addItem(this->_modeLabel);
     list->addItem(this->_socTempLabel);
     list->addItem(this->_fanSpeedLabel);
 
     list->addItem(new tsl::elm::CategoryHeader("风扇曲线", true));
-    this->_p0Label->setClickListener([this](uint64_t keys)
-    {
-	    if (keys & KEY_A) 
-        {
-			tsl::changeTo<SelectMenu>(0, this->_fanCurveTable, &this->_tableIsChanged);
-			return true;
-		}
-		return false; 
-    });
-    list->addItem(this->_p0Label);
+    list->addItem(new tsl::elm::CustomDrawer([this](tsl::gfx::Renderer* r, s32 x, s32 y, s32 w, s32 h) { CurveStore* c = this->activeGraphCurve(); DrawFanCurveGraph(r, x, y, w, h, c->points, c->count, this->_liveTemp); }), FanGraphHeight);
 
-    this->_p1Label->setClickListener([this](uint64_t keys)
-    {
-	    if (keys & KEY_A) 
-        {
-			tsl::changeTo<SelectMenu>(1, this->_fanCurveTable, &this->_tableIsChanged);
-			return true;
-		}
-		return false;
-    });
-    list->addItem(this->_p1Label);
-
-    this->_p2Label->setClickListener([this](uint64_t keys)
-    {
-	    if (keys & KEY_A) 
-        {
-			tsl::changeTo<SelectMenu>(2, this->_fanCurveTable, &this->_tableIsChanged);
-			return true;
-		}
-		return false; 
-    });
-    list->addItem(this->_p2Label);
-
-    this->_p3Label->setClickListener([this](uint64_t keys)
-    {
-	    if (keys & KEY_A) 
-        {
-		    tsl::changeTo<SelectMenu>(3, this->_fanCurveTable, &this->_tableIsChanged);
-			return true;
-		}
-		return false; 
-    });
-    list->addItem(this->_p3Label);
-
-    this->_p4Label->setClickListener([this](uint64_t keys)
-    {
-	    if (keys & KEY_A) 
-        {
-				tsl::changeTo<SelectMenu>(4, this->_fanCurveTable, &this->_tableIsChanged);
-				return true;
-	    }
-	    return false; 
-    });
-    list->addItem(this->_p4Label);
-        this->_p5Label->setClickListener([this](uint64_t keys)
-    {
-        if (keys & KEY_A) 
-        {
-            tsl::changeTo<SelectMenu>(5, this->_fanCurveTable, &this->_tableIsChanged);
+    this->_curveBtn->setClickListener([](uint64_t keys) {
+        if (keys & HidNpadButton_A) {
+            g_editCurve = &g_curve;
+            g_navJump.clear();
+            tsl::swapTo<CurveMenu>();
             return true;
         }
         return false;
     });
-    list->addItem(this->_p5Label);
+    list->addItem(this->_curveBtn);
 
-    this->_p6Label->setClickListener([this](uint64_t keys)
-    {
-        if (keys & KEY_A) 
-        {
-            tsl::changeTo<SelectMenu>(6, this->_fanCurveTable, &this->_tableIsChanged);
-            return true;
-        }
-        return false;
-    });
-    list->addItem(this->_p6Label);
+    if (this->_dockedCurveBtn != nullptr) {
+        this->_dockedCurveBtn->setClickListener([](uint64_t keys) {
+            if (keys & HidNpadButton_A) {
+                g_editCurve = &g_dockedCurve;
+                g_navJump.clear();
+                tsl::swapTo<CurveMenu>();
+                return true;
+            }
+            return false;
+        });
+        list->addItem(this->_dockedCurveBtn);
+    }
 
-    this->_p7Label->setClickListener([this](uint64_t keys)
-    {
-        if (keys & KEY_A) 
-        {
-            tsl::changeTo<SelectMenu>(7, this->_fanCurveTable, &this->_tableIsChanged);
-            return true;
-        }
-        return false;
-    });
-    list->addItem(this->_p7Label);
-
-    this->_p8Label->setClickListener([this](uint64_t keys)
-    {
-        if (keys & KEY_A) 
-        {
-            tsl::changeTo<SelectMenu>(8, this->_fanCurveTable, &this->_tableIsChanged);
-            return true;
-        }
-        return false;
-    });
-    list->addItem(this->_p8Label);
-
-    this->_p9Label->setClickListener([this](uint64_t keys)
-    {
-        if (keys & KEY_A) 
-        {
-            tsl::changeTo<SelectMenu>(9, this->_fanCurveTable, &this->_tableIsChanged);
-            return true;
-        }
-        return false;
-    });
-    list->addItem(this->_p9Label);
+    if (!g_navJump.empty()) {
+        list->jumpToItem(g_navJump);
+        g_navJump.clear();
+    }
 
     frame->setContent(list);
 
     return frame;
 }
 
-void MainMenu::update()
-{
+void MainMenu::update() {
     static u64 counter = 0;
     counter++;
-    
-    // 每 6-12 帧更新读数
+
     if (counter % 6 == 0) {
-        // 获取 SOC 温度
+        this->_isDocked = IsDocked();
+        this->_modeLabel->setText(std::string("模式: ") + (this->_isDocked ? "底座" : "掌机"));
+
         float socTemp = GetSOCTemperature();
+        this->_liveTemp = socTemp;
         if (socTemp >= 0) {
             this->_socTempLabel->setText("核心温度: " + std::to_string((int)socTemp) + "℃");
         } else {
-            this->_socTempLabel->setText("核心温度: 未知");
+            this->_socTempLabel->setText("核心温度: 错误");
         }
 
-        // 获取风扇转速
         float fanSpeed = GetFanSpeed();
-        if (fanSpeed >= -1) {
+        if (fanSpeed >= 0) {
             this->_fanSpeedLabel->setText("风扇转速: " + std::to_string((int)fanSpeed) + "%");
         } else {
-            this->_fanSpeedLabel->setText("风扇转速: 未知");
+            this->_fanSpeedLabel->setText("风扇转速: 错误");
         }
-    }
-
-    if(this->_tableIsChanged)
-    {
-        this->_p0Label->setText("P0: " + std::to_string(this->_fanCurveTable->temperature_c) + "℃ | " + std::to_string((int)(this->_fanCurveTable->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p1Label->setText("P1: " + std::to_string((this->_fanCurveTable + 1)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 1)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p2Label->setText("P2: " + std::to_string((this->_fanCurveTable + 2)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 2)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p3Label->setText("P3: " + std::to_string((this->_fanCurveTable + 3)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 3)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p4Label->setText("P4: " + std::to_string((this->_fanCurveTable + 4)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 4)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p5Label->setText("P5: " + std::to_string((this->_fanCurveTable + 5)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 5)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p6Label->setText("P6: " + std::to_string((this->_fanCurveTable + 6)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 6)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p7Label->setText("P7: " + std::to_string((this->_fanCurveTable + 7)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 7)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p8Label->setText("P8: " + std::to_string((this->_fanCurveTable + 8)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 8)->fanLevel_f * 100 + 0.5f)) + "%");
-        this->_p9Label->setText("P9: " + std::to_string((this->_fanCurveTable + 9)->temperature_c) + "℃ | " + std::to_string((int)((this->_fanCurveTable + 9)->fanLevel_f * 100 + 0.5f)) + "%");
-
-        this->_tableIsChanged = false;
     }
 }

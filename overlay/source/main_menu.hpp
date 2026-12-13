@@ -1,30 +1,27 @@
 #include <tesla.hpp>
-#include <fancontrol.h>
+#include <fancontrol.hpp>
+#include "fan_graph.hpp"
+#include "curve.hpp"
 #include "utils.hpp"
 
-class MainMenu : public tsl::Gui 
-{
+class MainMenu : public tsl::Gui {
 private:
-    TemperaturePoint* _fanCurveTable;
-    bool _tableIsChanged;
+    bool _enabled;
+    bool _dockedOverride;
+    bool _isDocked = false;
 
     tsl::elm::ToggleListItem* _enabledBtn;
-    
-    // 实时监控部分
+
     tsl::elm::ListItem* _socTempLabel;
     tsl::elm::ListItem* _fanSpeedLabel;
+    tsl::elm::ListItem* _modeLabel;
+    tsl::elm::ListItem* _settingBtn;
+    tsl::elm::ListItem* _curveBtn;
+    tsl::elm::ListItem* _dockedCurveBtn = nullptr;
 
-    tsl::elm::ListItem* _p0Label;
-    tsl::elm::ListItem* _p1Label;
-    tsl::elm::ListItem* _p2Label;
-    tsl::elm::ListItem* _p3Label;
-    tsl::elm::ListItem* _p4Label;
-    tsl::elm::ListItem* _p5Label;
-    tsl::elm::ListItem* _p6Label;
-    tsl::elm::ListItem* _p7Label;
-    tsl::elm::ListItem* _p8Label;
-    tsl::elm::ListItem* _p9Label;
+    float _liveTemp = -1.0f;
 
+    CurveStore* activeGraphCurve();
 
 public:
     MainMenu();

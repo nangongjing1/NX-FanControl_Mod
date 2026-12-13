@@ -10,15 +10,14 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
 APP_TITLE       :=  NX-FanControl
-APP_VERSION     :=  1.0.9+
+APP_VERSION     :=  1.1.0+
 APP_AUTHOR		:=  GSNG
 
 TARGET          :=  $(APP_TITLE)
 OUTDIR          :=  out
 BUILD           :=  build
-SOURCES_TOP     :=  source lib/libultrahand/libultra/source lib/libultrahand/libtesla/source ../lib/cJSON
-SOURCES         +=  $(foreach dir,$(SOURCES_TOP),$(shell find $(dir) -type d 2>/dev/null))
-INCLUDES        :=  include source lib/libultrahand/libultra/include lib/libultrahand/libtesla/include ../lib/libfancontrol/include ../lib/cJSON
+SOURCES         :=  source ../common/source
+INCLUDES        :=  include source ../common/include
 DATA            :=  data
 NO_ICON         :=  1
 
@@ -53,18 +52,18 @@ CFLAGS  +=  -DUI_OVERRIDE_PATH=\"/config/NX-FanControl/\"
 CFLAGS  +=  -DINITIALIZE_IN_GUI_DIRECTIVE=1
 CFLAGS  +=  -DNO_FSTREAM_DIRECTIVE=1
 
-CXXFLAGS    := $(CFLAGS) -fno-exceptions -std=c++26
+CXXFLAGS    := $(CFLAGS) -fno-exceptions -std=c++23
 
 ASFLAGS :=  -g $(ARCH)
 LDFLAGS +=   -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--allow-multiple-definition
 
 # Library linking
-LIBS    := -lcurl -lz -lzzip -lmbedtls -lmbedx509 -lmbedcrypto -ljansson -lnx ../../lib/libfancontrol/lib/libfancontrol.a -lstdc++ -lm
+LIBS    := -lminIni -lcurl -lz -lzzip -lmbedtls -lmbedx509 -lmbedcrypto -ljansson -lnx -lstdc++ -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries
 #---------------------------------------------------------------------------------
-LIBDIRS := $(PORTLIBS) $(LIBNX)
+LIBDIRS := $(PORTLIBS) $(LIBNX) $(TOPDIR)/../common/libs/minIni
 
 
 #---------------------------------------------------------------------------------

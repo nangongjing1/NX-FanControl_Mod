@@ -1,80 +1,165 @@
+#include <fancontrol.hpp>
 #include "select_menu.hpp"
+#include "curve_menu.hpp"
 #include "utils.hpp"
 
-SelectMenu::SelectMenu(int i, TemperaturePoint* fanCurveTable, bool* tableIsChanged) 
-{
-    this->_i = i;
-    this->_fanCurveTable = fanCurveTable;
-    this->_tableIsChanged = tableIsChanged;
+#include <algorithm>
+#include <functional>
+#include <vector>
 
-    this->_saveBtn = new tsl::elm::ListItem("保存设置");
-    this->_tempLabel = new tsl::elm::CategoryHeader(std::to_string((this->_fanCurveTable + this->_i)->temperature_c) + "℃", true);
-    this->_fanLabel = new tsl::elm::CategoryHeader(std::to_string((int)((this->_fanCurveTable + this->_i)->fanLevel_f * 100 + 0.5f)) + "%", true);
+namespace {
+
+    constexpr tsl::Color DeleteFill(0xF, 0x3, 0x3, 0xF);
+    constexpr tsl::Color AButtonColor(0x3, 0xA, 0xF, 0xF);
+    constexpr u64 HoldDurationNs = 500000000ULL;
+    constexpr int MinTemp = 20;
+    constexpr int MaxTemp = 80;
+
+    class HoldToDeleteItem : public tsl::elm::ListItem {
+    public:
+        HoldToDeleteItem(bool enabled, std::function<void()> onFilled)
+            : tsl::elm::ListItem("删除节点", enabled ? "" : "无法删除（最少两个节点）"), _enabled(enabled), _onFilled(onFilled) {
+            this->m_flags.m_useClickAnimation = false;
+        }
+
+        virtual void drawValue(tsl::gfx::Renderer* renderer, s32 yOffset, bool useClickTextColor) override {
+            if (!this->_enabled) {
+                tsl::elm::ListItem::drawValue(renderer, yOffset, useClickTextColor);
+                return;
+            }
+            const s32 x = this->getX() + this->m_maxWidth + 47;
+            const s32 y = renderer->getVerticalCenterBaseline(this->getY(), this->m_listItemHeight, 20);
+            const tsl::Color base = [&] {
+                if (useClickTextColor) {
+                    return tsl::clickTextColor;
+                }
+                if (this->m_focused && ult::useSelectionValue) {
+                    return tsl::selectedValueTextColor;
+                }
+                return tsl::onTextColor;
+            }();
+            static const std::vector<std::string> special = {""};
+            renderer->drawStringWithColoredSections(this->m_value, false, special, x, y, 20, base, AButtonColor);
+        }
+
+        virtual void draw(tsl::gfx::Renderer* renderer) override {
+            if (this->_progress > 0.0f) {
+                const s32 barWidth = (s32)((this->getWidth() - 8) * this->_progress);
+                renderer->drawRect(this->getX() + 4, this->getY() + 1, barWidth, this->getHeight() - 2, renderer->a(DeleteFill));
+            }
+            tsl::elm::ListItem::draw(renderer);
+        }
+
+        virtual bool onClick(u64 keys) override {
+            return false;
+        }
+
+        virtual bool handleInput(u64 keysDown, u64 keysHeld, const HidTouchState& touchPos, HidAnalogStickState leftJoyStick, HidAnalogStickState rightJoyStick) override {
+            if (this->_enabled && (keysHeld & HidNpadButton_A) && !(keysHeld & ~HidNpadButton_A & ALL_KEYS_MASK)) {
+                if (this->_holdStart == 0) {
+                    this->_holdStart = armGetSystemTick();
+                }
+                const u64 elapsed = armTicksToNs(armGetSystemTick() - this->_holdStart);
+                this->_progress = std::min(1.0f, (float)elapsed / (float)HoldDurationNs);
+                if (this->_progress >= 1.0f) {
+                    this->_holdStart = 0;
+                    this->_progress = 0.0f;
+                    this->_onFilled();
+                }
+                return true;
+            }
+            this->_holdStart = 0;
+            this->_progress = 0.0f;
+            return false;
+        }
+
+    private:
+        bool _enabled;
+        std::function<void()> _onFilled;
+        u64 _holdStart = 0;
+        float _progress = 0.0f;
+    };
+
 }
 
-tsl::elm::Element* SelectMenu::createUI(){
+SelectMenu::SelectMenu(u32 i) {
+    this->_i = i;
+    this->_tempLabel = new tsl::elm::CategoryHeader(std::to_string(g_editCurve->points[i].temperature_c) + "℃", true);
+    this->_fanLabel = new tsl::elm::CategoryHeader(std::to_string((int)(g_editCurve->points[i].fanLevel_f * 100 + 0.5f)) + "%", true);
+}
 
-    auto frame = new tsl::elm::OverlayFrame("风扇调节", std::string("南宫镜 ") + APP_VERSION);
+void SelectMenu::exitPoint() {
+    std::string label = FormatPointLabel(g_editCurve->points[this->_i]);
+    g_editCurve->persist();
+    g_navJump = label;
+    triggerExitFeedback();
+    tsl::swapTo<CurveMenu>(SwapDepth(2));
+}
+
+tsl::elm::Element* SelectMenu::createUI() {
+    auto frame = new tsl::elm::OverlayFrame("风扇调节", "曲线节点");
 
     auto list = new tsl::elm::List();
 
+    const int curTemp = g_editCurve->points[this->_i].temperature_c;
+
+    std::vector<int> freeTemps;
+    for (int t = MinTemp; t <= MaxTemp; t += 5) {
+        if (!g_editCurve->tempTaken(t, this->_i)) {
+            freeTemps.push_back(t);
+        }
+    }
+
     list->addItem(this->_tempLabel);
-    auto stepTemp = new tsl::elm::StepTrackBar("℃", 21);
-    stepTemp->setValueChangedListener([this](u8 value)
-    {
-        this->_tempLabel->setText(std::to_string(value * 5) + "℃");
-        (this->_fanCurveTable + this->_i)->temperature_c = value * 5;
-        this->_saveBtn->setText("保存设置");
-    });
-    stepTemp->setProgress(((this->_fanCurveTable + this->_i)->temperature_c) / 5);
-    list->addItem(stepTemp);
+    if (freeTemps.size() >= 2) {
+        int startIdx = 0;
+        for (size_t k = 0; k < freeTemps.size(); k++) {
+            if (freeTemps[k] == curTemp) {
+                startIdx = (int)k;
+            }
+        }
+
+        auto stepTemp = new tsl::elm::StepTrackBar("℃", freeTemps.size());
+        stepTemp->setValueChangedListener([this, freeTemps](u16 value) {
+            if (value >= freeTemps.size()) {
+                return;
+            }
+            int newTemp = freeTemps[value];
+            if (g_editCurve->trySetTemp(this->_i, newTemp)) {
+                this->_tempLabel->setText(std::to_string(newTemp) + "℃");
+            }
+        });
+        stepTemp->setProgress(startIdx);
+        list->addItem(stepTemp);
+    }
 
     list->addItem(this->_fanLabel);
     auto stepFanL = new tsl::elm::StepTrackBar("%", 21);
-    stepFanL->setValueChangedListener([this](u8 value)
-    {
+    stepFanL->setValueChangedListener([this](u16 value) {
         this->_fanLabel->setText(std::to_string(value * 5) + "%");
-        float fanLevel = (float)(value * 5)/100;
-        // 限制风扇电平在 0.0 和 1.0 之间，防止转速 > 100%
-        if (fanLevel > 1.0f) fanLevel = 1.0f;
-        // 四舍五入以避免浮点精度问题
-        fanLevel = (float)((int)(fanLevel * 100.0f + 0.5f)) / 100.0f;
-        (this->_fanCurveTable + this->_i)->fanLevel_f = fanLevel;
-        this->_saveBtn->setText("保存设置");
+        g_editCurve->setLevel(this->_i, (float)(value * 5) / 100.0f);
     });
-    stepFanL->setProgress(((int)((this->_fanCurveTable + this->_i)->fanLevel_f * 100 + 0.5f)) / 5);
+    stepFanL->setProgress(((int)(g_editCurve->points[this->_i].fanLevel_f * 100 + 0.5f)) / 5);
     list->addItem(stepFanL);
 
-    this->_saveBtn->setClickListener([this](uint64_t keys) 
-    {
-	    if (keys & KEY_A) 
-        {
-		    WriteConfigFile(this->_fanCurveTable);
-
-            if(IsRunning() != 0)
-            {
-                pmshellTerminateProgram(SysFanControlID);
-                const NcmProgramLocation programLocation
-                {
-                    .program_id = SysFanControlID,
-                    .storageID = NcmStorageId_None,
-                };
-                u64 pid = 0;
-                pmshellLaunchProgram(0, &programLocation, &pid);
-            }
-                
-            this->_saveBtn->setText("保存成功");
-            *this->_tableIsChanged = true;
-		    return true;
-		}
-		
-        return false;
-		
-    });
-
-    list->addItem(this->_saveBtn);
+    list->addItem(new HoldToDeleteItem(g_editCurve->count > 2, [this]() {
+        std::string neighbour = FormatPointLabel(g_editCurve->points[this->_i == 0 ? 1 : this->_i - 1]);
+        if (g_editCurve->removePoint(this->_i)) {
+            g_navJump = neighbour;
+            triggerExitFeedback();
+            tsl::swapTo<CurveMenu>(SwapDepth(2));
+        }
+    }));
 
     frame->setContent(list);
 
     return frame;
+}
+
+bool SelectMenu::handleInput(u64 keysDown, u64 keysHeld, const HidTouchState& touchPos, HidAnalogStickState leftJoyStick, HidAnalogStickState rightJoyStick) {
+    if (keysDown & HidNpadButton_B) {
+        this->exitPoint();
+        return true;
+    }
+    return false;
 }

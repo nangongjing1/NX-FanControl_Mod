@@ -1,17 +1,18 @@
 # Define build targets
-TARGETS := lib/libfancontrol overlay sysmodule
+TARGETS := minIni overlay sysmodule
 OUT_DIR := out
 
 .PHONY: all build-only $(TARGETS) out clean autoclean
 
-# Default target - auto clean before building
-all: autoclean build-only
+# Default target - auto clean before building (serialized so -j is safe)
+all: autoclean
+	@$(MAKE) build-only
 
 # Auto clean - removes old builds before starting new one
 autoclean:
 	@echo "Auto-cleaning previous build..."
 	@rm -rf $(OUT_DIR)
-	@$(MAKE) -C lib/libfancontrol clean 2>/dev/null || true
+	@$(MAKE) -C common/libs/minIni clean 2>/dev/null || true
 	@$(MAKE) -C overlay clean 2>/dev/null || true
 	@$(MAKE) -C sysmodule clean 2>/dev/null || true
 	@echo "Clean complete, starting fresh build..."
@@ -21,20 +22,20 @@ autoclean:
 build-only: $(TARGETS) out
 
 # Build each subproject
-lib/libfancontrol:
-	@echo "Building libfancontrol..."
-	@$(MAKE) -C $@
+minIni:
+	@echo "Building minIni..."
+	@$(MAKE) -C common/libs/minIni
 
-overlay: lib/libfancontrol
+overlay: minIni
 	@echo "Building overlay..."
 	@$(MAKE) -C $@
 
-sysmodule: lib/libfancontrol
+sysmodule: minIni
 	@echo "Building sysmodule..."
 	@$(MAKE) -C $@
 
 # Handle output and packaging
-out:
+out: overlay sysmodule
 	@echo ""
 	@echo "Packaging overlay..."
 	@mkdir -p $(OUT_DIR)/switch/.overlays
@@ -53,15 +54,15 @@ out:
 clean:
 	@echo "Cleaning up build outputs..."
 	@rm -rf $(OUT_DIR)
-	@$(MAKE) -C lib/libfancontrol clean 2>/dev/null || true
+	@$(MAKE) -C common/libs/minIni clean 2>/dev/null || true
 	@$(MAKE) -C overlay clean 2>/dev/null || true
 	@$(MAKE) -C sysmodule clean 2>/dev/null || true
 	@echo "Clean complete!"
 
 # Quick rebuild - clean and build specific target
 rebuild-lib: 
-	@$(MAKE) -C lib/libfancontrol clean 2>/dev/null || true
-	@$(MAKE) lib/libfancontrol
+	@$(MAKE) -C common/libs/minIni clean 2>/dev/null || true
+	@$(MAKE) minIni
 
 rebuild-overlay:
 	@$(MAKE) -C overlay clean 2>/dev/null || true
@@ -79,7 +80,7 @@ help:
 	@echo "  make          - Auto-clean and build everything (default)"
 	@echo "  make build-only - Build without cleaning"
 	@echo "  make clean    - Clean all build outputs"
-	@echo "  make rebuild-lib - Clean and rebuild library only"
+	@echo "  make rebuild-lib - Clean and rebuild minIni library only"
 	@echo "  make rebuild-overlay - Clean and rebuild overlay only"
 	@echo "  make rebuild-sysmodule - Clean and rebuild sysmodule only"
 	@echo "  make help     - Show this help message"
