@@ -20,13 +20,13 @@
 
 ## 环境要求
 
-编译前请先安装并配置好 [**devkitPro 工具链**](https://devkitpro.org/wiki/Getting_Started)（devkitA64 + libnx）。
+编译前请先安装并配置 [**devkitPro 工具链**](https://devkitpro.org/wiki/Getting_Started)（devkitA64 + libnx）。
 
 ---
 
 ## 从源码构建
 
-克隆仓库（包含 libultrahand 子模块）后执行：
+克隆仓库后执行：
 
 ```bash
 git clone --recurse-submodules https://github.com/nangongjing1/NX-FanControl_Mod.git
